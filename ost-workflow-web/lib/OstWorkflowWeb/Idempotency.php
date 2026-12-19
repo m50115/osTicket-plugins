@@ -11,7 +11,7 @@ namespace OstWorkflowWeb;
  *
  * `model.created` records the first business resource created by the request,
  * so a retry after a crash can adopt it instead of duplicating (needs_review
- * when in doubt). Tickets also carry the marker source_extra = 'wfw:<key>'.
+ * when in doubt). Tickets also carry the marker source_extra = 'wfw:<hash(staff_id:key)>'.
  */
 final class Idempotency {
     const LEASE_SECONDS = 90;
@@ -24,7 +24,9 @@ final class Idempotency {
     private static $rowId;
     private static $hooked = false;
 
-    static function marker($key) { return 'wfw:' . substr($key, 0, 36); }
+    // Adoption marker (ticket.source_extra, varchar(40)): 'wfw:' + 36 hex of sha256(staff_id:key). Per agent AND per full key, so long keys
+    // that share a prefix, or two agents using the same key, can never adopt each other's ticket (V1 truncated the raw key).
+    static function marker($staffId, $key) { return 'wfw:' . substr(hash('sha256', (int) $staffId . ':' . $key), 0, 36); }
 
     /**
      * @return array|null null = proceed; [status, body, headers] = replay/answer immediately
@@ -70,7 +72,7 @@ final class Idempotency {
         $type = $row['resource_type']; $id = $row['resource_id'];
         // A ticket created for a new contact records the contact first: the marker is the proof for the ticket.
         if ((!$type || $type === 'user') && $req->method === 'POST' && preg_match('#^/tickets$#', $req->route['path'])) {
-            $tid = Store::row('SELECT ticket_id FROM ' . TICKET_TABLE . ' WHERE source_extra=' . Store::esc(self::marker($key)));
+            $tid = Store::row('SELECT ticket_id FROM ' . TICKET_TABLE . ' WHERE source_extra=' . Store::esc(self::marker($req->staff->getId(), $key)));
             if ($tid) { $type = 'ticket'; $id = $tid['ticket_id']; }
             else $type = $id = null;   // only the contact exists: the ticket is unproven, never adopt the contact as the answer
         }

@@ -407,7 +407,7 @@ final class Tickets {
 
     /**
      * POST /tickets — Ticket::create as staff. Explicit topic (or PluginConfig default, else 422),
-     * explicit notification flag, contact by user_id or email+name, marker source_extra=wfw:<key>.
+     * explicit notification flag, contact by user_id or email+name, marker source_extra=wfw:<hash(staff_id:key)>.
      */
     static function create(Request $req) {
         require_once(INCLUDE_DIR . 'class.ticket.php');
@@ -502,7 +502,7 @@ final class Tickets {
             throw ApiError::fromErrors($errors ?: [], 'Could not create the ticket');
 
         // Durable marker: lets a retry after a crash adopt this ticket instead of duplicating (§I).
-        Store::q('UPDATE ' . TICKET_TABLE . ' SET source_extra=' . Store::esc(Idempotency::marker($req->idemKey))
+        Store::q('UPDATE ' . TICKET_TABLE . ' SET source_extra=' . Store::esc(Idempotency::marker($staff->getId(), $req->idemKey))
             . ' WHERE ticket_id=' . (int) $ticket->getId());
         return Res::created(Ticketing::detail(\Ticket::lookup((int) $ticket->getId()), $staff));
     }

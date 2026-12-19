@@ -136,8 +136,8 @@ final class Matching {
         require_once(INCLUDE_DIR . 'class.ticket.php');
         $vis = Ticketing::visible($req->staff);
         if (($marker = $req->q('marker')) !== null) {
-            if (!preg_match('/^wf:[A-Za-z0-9-]{8,37}$/', (string) $marker))
-                throw ApiError::validation("'marker' must look like wf:<uuid>", 'marker');
+            if (!preg_match('/^wfw:[0-9a-f]{36}$/', (string) $marker))
+                throw ApiError::validation("'marker' must look like wfw:<36 hex> (library only: no route reaches it in the web plugin)", 'marker');
             $t = $vis->filter(['source_extra' => (string) $marker])->first();
             return Res::ok($t ? ['classification' => 'safe', 'matches' => [['reason' => 'marker', 'ticket' => Ticketing::summary($t)]]]
                              : ['classification' => 'none', 'matches' => []]);

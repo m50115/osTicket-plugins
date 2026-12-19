@@ -2,7 +2,7 @@
 
 Session-authenticated JSON API for the BestCare Workflow **web** client (`/workflow/` inside osTicket).
 Independent from `ost-workflow` (V1): its own manifest id (`ost:workflow-web`), namespace (`OstWorkflowWeb\`), classes,
-PHAR (`ost-workflow-web.phar`), route (`/workflow-web/v1`) and plumbing table (`<prefix>workflow_web_ledger`).
+PHAR (`ost-workflow-web-v<version>-<sha12>.phar`), route (`/workflow-web/v1`) and plumbing table (`<prefix>workflow_web_ledger`).
 V1 is not modified and is not required; both plugins coexist.
 
 * Authentication: the agent's native osTicket staff session (the one `/scp/` uses; 2FA, idle timeout, IP binding, forced

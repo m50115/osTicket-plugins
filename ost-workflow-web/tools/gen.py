@@ -42,9 +42,15 @@ PATCH = {
                                               ('use OstWorkflowWeb\\Token;', 'use OstWorkflowWeb\\Cursor;', 1)],
     'Handlers/Sync.php': CURSOR + [('use OstWorkflowWeb\\Token;', 'use OstWorkflowWeb\\Cursor;', 1)],
     'Build.php': [("const VERSION = '0.1';", "const VERSION = '@WEB_VERSION@';", 1)],
-    'Idempotency.php': [("return 'wf:' . substr($key, 0, 37);", "return 'wfw:' . substr($key, 0, 36);", 1),
-                        ("source_extra = 'wf:<key>'", "source_extra = 'wfw:<key>'", 1)],
-    'Handlers/Tickets.php': [("marker source_extra=wf:<key>", "marker source_extra=wfw:<key>", 1)],
+    'Idempotency.php': [("static function marker($key) { return 'wf:' . substr($key, 0, 37); }",
+                         "// Adoption marker (ticket.source_extra, varchar(40)): 'wfw:' + 36 hex of sha256(staff_id:key). Per agent AND per full key, so long keys\n"
+                         "    // that share a prefix, or two agents using the same key, can never adopt each other's ticket (V1 truncated the raw key).\n"
+                         "    static function marker($staffId, $key) { return 'wfw:' . substr(hash('sha256', (int) $staffId . ':' . $key), 0, 36); }", 1),
+                        ("source_extra = 'wf:<key>'", "source_extra = 'wfw:<hash(staff_id:key)>'", 1),
+                        ("self::marker($key)", "self::marker($req->staff->getId(), $key)", 1)],
+    'Handlers/Tickets.php': [("marker source_extra=wf:<key>", "marker source_extra=wfw:<hash(staff_id:key)>", 1),
+                             ("Idempotency::marker($req->idemKey)", "Idempotency::marker($staff->getId(), $req->idemKey)", 1)],
+    'Handlers/Matching.php': [("/^wf:[A-Za-z0-9-]{8,37}$/", "/^wfw:[0-9a-f]{36}$/", 1), ("must look like wf:<uuid>", "must look like wfw:<36 hex> (library only: no route reaches it in the web plugin)", 1)],
     'Handlers/Files.php': [("'Cache-Control'           => 'private, max-age=86400',", "'Cache-Control'           => 'no-store',", 1),
                            (" * and Bearer-authenticated download with ACL and thumbnails.", " * and session-authenticated download with ACL and thumbnails (never cached by the browser: shared workstations).", 1)],
     'Handlers/Me.php': [("so a stolen token could turn", "so a hijacked session could turn", 1)],
