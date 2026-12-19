@@ -47,6 +47,15 @@ final class Session {
     }
 
     static function verify(Request $req) {
+        if ($req->sessionAuth) {
+            global $ost;
+            return Res::ok([
+                'valid'      => true,
+                'expires_at' => Time::iso(time() + (int) $req->staff->getMaxIdleTime()),
+                'staff'      => self::staffSummary($req->staff),
+                'csrf_token' => $ost->getCSRFToken(),
+            ]);
+        }
         return Res::ok([
             'valid'      => true,
             'expires_at' => Time::iso($req->tokenId['exp']),
@@ -58,6 +67,11 @@ final class Session {
      * Revokes the presented token; {"all": true} revokes every token of the agent.
      */
     static function logout(Request $req) {
+        if ($req->sessionAuth) {
+            // Native logout, shared with /scp/. No bearer exists in this mode, so nothing is revoked.
+            $req->staff->logOut();
+            return Res::ok(['revoked' => 'session']);
+        }
         if ($req->input('all') === true) {
             Token::revokeAll($req->staff->getId());
             return Res::ok(['revoked' => 'all']);

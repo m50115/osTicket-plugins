@@ -39,6 +39,7 @@
                                     "unauthorized",
                                     "forbidden",
                                     "two_factor_required",
+                                    "csrf_invalid",
                                     "not_found",
                                     "method_not_allowed",
                                     "validation_failed",

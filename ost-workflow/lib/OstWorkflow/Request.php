@@ -17,6 +17,8 @@ final class Request {
     public $idemKey;
     public $route = [];
     public $tokenId;
+    /** true when authenticated through the native staff session (web mode) instead of a Bearer token */
+    public $sessionAuth = false;
 
     private $raw;
     private $json;

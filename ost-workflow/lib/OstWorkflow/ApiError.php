@@ -12,6 +12,7 @@ class ApiError extends \Exception {
         'unauthorized'            => 401,
         'forbidden'               => 403,
         'two_factor_required'     => 403,
+        'csrf_invalid'            => 403,
         'not_found'               => 404,
         'method_not_allowed'      => 405,
         'validation_failed'       => 422,

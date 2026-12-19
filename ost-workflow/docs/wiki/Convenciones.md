@@ -60,6 +60,7 @@ Las operaciones con efectos en el núcleo los piden explícitos: `notify` (`all`
 | `unauthorized` | 401 | token ausente, inválido, revocado o cuenta inactiva |
 | `forbidden` | 403 | falta un permiso (el mensaje lo nombra) o el departamento no es accesible (`details.reason = department_not_accessible`) |
 | `two_factor_required` | 403 | la cuenta tiene segundo factor en osTicket: no puede iniciar sesión por la API |
+| `csrf_invalid` | 403 | solo modo web (v0.2): falta o es inválido `X-CSRFToken` en una escritura; el cliente refresca el token (`GET /auth/verify`) y reintenta, nunca vuelve al login |
 | `not_found` | 404 | recurso o ruta inexistente |
 | `method_not_allowed` | 405 | método incorrecto (`Allow`) |
 | `validation_failed` | 422 | dato inválido (`field`) |
@@ -73,3 +74,6 @@ Las operaciones con efectos en el núcleo los piden explícitos: `notify` (`all`
 | `rate_limited` | 429 | demasiados intentos de login, o presupuesto por hora agotado (`details.bucket`: `mail`, `upload`, `pdf`, `lookup`); `Retry-After`. Un 429 nunca se reproduce con la misma `Idempotency-Key` |
 | `not_configured` | 503 | falta el secreto de firma en la instancia |
 | `internal_error` | 500 | fallo inesperado (`details.request_id`) |
+
+## Modo web (plugin 0.2): sesión nativa del panel
+Para `/workflow/` (la app web servida por el mismo osTicket) la API acepta, **solo** cuando la petición **no trae cabecera `Authorization`** y declara `X-Workflow-Client: web`, la sesión nativa de agente (cookie `OSTSESSID`) en lugar de un Bearer. Un Bearer presente —válido o no— nunca cae a la sesión. Se exige `StaffSession::isValid()` (2FA pendiente, inactividad e IP, igual que `scp/staff.inc.php`) y agente activo (si no: `401 unauthorized`); las escrituras exigen `X-CSRFToken` (`403 csrf_invalid`); los permisos siguen siendo `403 forbidden` y **no** invalidan la sesión. `GET /auth/verify` devuelve `csrf_token` y `expires_at` (inactividad) y no extiende la sesión; `POST /auth/logout` cierra la sesión nativa (compartida con `/scp/`). No se emite token. `POST /auth/login` y la autenticación Bearer no cambian. Versión mínima del plugin para el modo web: **0.2**.
