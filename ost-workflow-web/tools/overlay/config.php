@@ -1,5 +1,5 @@
 <?php
-// ost-workflow-web options: V1's config without the Bearer-token settings (signing secret, token lifetime) and the maintenance list.
+// ost-workflow-web options: V1's config without the Bearer-token settings (signing secret, token lifetime).
 require_once(INCLUDE_DIR . 'class.forms.php');
 
 class OstWorkflowWebConfig extends PluginConfig {
@@ -74,6 +74,12 @@ class OstWorkflowWebConfig extends PluginConfig {
                 'required' => false,
                 'configuration' => array('size' => 60, 'length' => 250),
             )),
+            'installed_equipment_list_id' => new TextboxField(array(
+                'label'    => __('Custom list id of "Installed Equipment"'),
+                'hint'     => __('Read by GET /lists/roles (semantic role resolver of the Installed Equipment list). Empty = that route answers 503 not_configured.'),
+                'required' => false,
+                'configuration' => array('size' => 6, 'length' => 6),
+            )),
             'modules' => new TextboxField(array(
                 'label'    => __('Enabled app modules (comma separated)'),
                 'default'  => 'tickets,contacts,support',
@@ -101,7 +107,7 @@ class OstWorkflowWebConfig extends PluginConfig {
         foreach (array('min_text_with_pdf','limit_mail_per_hour','limit_uploads_per_hour','limit_pdf_per_hour','limit_lookups_per_hour') as $k)
             if (isset($config[$k]) && $config[$k] !== '' && !ctype_digit((string) $config[$k]))
                 $errors[$k] = __('Must be 0 or a positive integer');
-        foreach (array('default_dept_id','default_topic_id') as $k)
+        foreach (array('default_dept_id','default_topic_id','installed_equipment_list_id') as $k)
             if (!empty($config[$k]) && !ctype_digit((string) $config[$k]))
                 $errors[$k] = __('Must be a numeric id');
         if (!empty($config['brand_color']) && !preg_match('/^#[0-9A-Fa-f]{6}$/', $config['brand_color']))
