@@ -37,8 +37,9 @@ Production does not copy files onto a server: `.github/workflows/deploy.yml` (`w
 on a fresh checkout, so **only files versioned in git reach the image**, builds `docker/build.dockerfile` on the moving base tag
 `dicomserver-php:debian-latest`, pushes `ostickets:master-<run_id>` to ECR and deploys it to ECS (cluster `dicomserver`, target `ostickets`). It
 **always builds a NEW image**: there is no «deploy the old image» button in the workflow. There is no cron and no shell in the loop
-(supervisord runs only php-fpm and nginx). nginx is the ost-API conf (`^/api/(?:tickets|tasks|mobile|workflow)`); `api/wfweb.php`
-matches neither that nor the `main` conf, so no nginx change is needed. Commands below use the names from `deploy.yml`; **confirm the real
+(supervisord runs only php-fpm and nginx). nginx comes from the BASE image (`docker/base.dockerfile`), not from the deployed branch, so which regex production runs is **NOT VERIFIED**
+(probably the `main` one, `^/api/(?:tickets|tasks)`); `api/wfweb.php` matches neither that nor the ost-API one, so no nginx change is needed
+either way. Production has no `client_max_body_size` (nginx default 1 MB; the sandbox uses 8m): web attachments > 1 MB may fail (risk, see the report). Commands below use the names from `deploy.yml`; **confirm the real
 service/task-definition names once with `aws ecs describe-services`** (not rehearsed on ECS).
 
 **1. Which branch is dispatched.** `workflow_dispatch` builds the ref you choose (`gh workflow run deploy.yml --ref <branch>`). Production
@@ -51,32 +52,39 @@ must succeed; if not, merge/rebase first, otherwise the deploy silently rolls pr
 with its own commit on the branch to dispatch (`git add include/plugins/ost-workflow-web-v1.0-<sha12>.phar`; verify the sha256 first); never
 touch `ost-workflow.phar` or `mobile-api.phar`. `.gitignore` does not exclude plugin phars.
 
-**3. Record the current production state BEFORE dispatching** (this is the rollback target):
+**3. Record the current production state BEFORE dispatching** (the rollback target). The CI **deregisters the previous task-definition revision on every
+deploy** (so an old revision becomes INACTIVE and `update-service` refuses it): do NOT plan to «go back to the old revision number». Capture it as files now:
 ```
-aws ecs describe-services --cluster dicomserver --services ostickets \
-  --query 'services[0].{taskDef:taskDefinition,deployments:deployments[].{status:status,taskDef:taskDefinition,running:runningCount}}'
-aws ecs describe-task-definition --task-definition <taskDef from above> \
-  --query 'taskDefinition.{rev:revision,image:containerDefinitions[0].image}'          # image = ...ostickets:master-<run_id>
-aws ecr describe-images --repository-name ostickets --image-ids imageTag=master-<run_id> \
-  --query 'imageDetails[0].imageDigest'
+aws ecs describe-services --cluster dicomserver --services ostickets          # taskDefinition = ostickets:<REV>, deployments, desiredCount
+aws ecs describe-task-definition --task-definition ostickets:<REV> --query taskDefinition > td-prev.json
+aws ecr describe-images --repository-name ostickets --image-ids imageTag=master-<RUN> --query 'imageDetails[0].imageDigest'   # <RUN> from td-prev.json image
 ```
-Write down: `master-<run_id>`, the digest and the task-definition revision. Check the ECR lifecycle policy will not expire that tag.
+Keep `td-prev.json`, the tag `master-<RUN>` and the `<DIGEST>`. Check the ECR lifecycle policy will not expire that tag/digest.
 
-**4. Rollback mechanism (the workflow cannot redeploy an old image).** Roll back at ECS level, to the recorded revision:
+**4. Rollback (main path: register a NEW revision pinned by digest).** Right after the deploy (or now, from `td-prev.json`) prepare `td-rb.json`:
 ```
-aws ecs update-service --cluster dicomserver --service ostickets --task-definition ostickets:<previous rev> --force-new-deployment
+jq 'del(.taskDefinitionArn,.revision,.status,.requiresAttributes,.compatibilities,.registeredAt,.registeredBy,.deregisteredAt)
+    | .containerDefinitions[0].image="167343142767.dkr.ecr.us-east-1.amazonaws.com/ostickets@sha256:<DIGEST>"' td-prev.json > td-rb.json
+```
+Rollback is then three commands:
+```
+aws ecs register-task-definition --cli-input-json file://td-rb.json                        # prints the NEW revision <REV_NEW>
+aws ecs update-service --cluster dicomserver --service ostickets --task-definition ostickets:<REV_NEW>
 aws ecs wait services-stable --cluster dicomserver --services ostickets
-aws ecs list-tasks --cluster dicomserver --service-name ostickets --query 'taskArns' --output text | xargs aws ecs describe-tasks --cluster dicomserver --tasks \
-  --query 'tasks[].taskDefinitionArn'                    # every task must show the target revision (none of the new one)
 ```
-(or register a new revision that pins the recorded `@sha256:<digest>`). **Order matters:** if the plugin row is already installed,
-**uninstall the new row in admin FIRST, and only then roll the image back to one that does not contain the file**; otherwise the old image
-runs with an active row whose file is missing and the 30-Oct «missing» incident repeats.
+`--force-new-deployment` is only for relaunching the SAME definition. After it: `describe-tasks` must show only `<REV_NEW>`; smoke with `curl`:
+`/`, `/scp/login.php`, mobile ping, `/api/workflow.php?route=/ping`, `/workflow/version.json`. Do ONE replacement and wait 10-15 min (the CI uses
+`timeout: -1`; a second change while one is in flight makes it worse). Do it in a low-traffic window: a 503 during the swap is expected.
+**Only the digest returns the exact previous image**: the base `dicomserver-php:debian-latest` is rebuilt (monthly, on day 1), so re-running the
+workflow on an old branch does NOT reproduce the old image. **Rollback without AWS access** = dispatch `ost-API` at `35d46bb` (code as before, but
+with the base image of the moment; not the previous image). **Order:** if the plugin row is already installed, **uninstall the new row in admin
+FIRST**, then roll back (see 5).
 
-**5. Plugin row.** Deploying the image only puts the file in `include/plugins/` (inert: osTicket loads only `ost_plugin` rows). Create the
-row (Admin -> Plugins -> Add New -> Install -> Enable -> add + enable an instance) **only when every running task already runs the new
-image** (`describe-services` shows a single deployment and the `describe-tasks` check above shows only the new revision); otherwise a task
-without the file fails on the row.
+**5. Plugin row.** Deploying the image only puts the file in `include/plugins/` (inert: osTicket loads only `ost_plugin` rows). Create the row
+(Admin -> Plugins -> Add New -> Install -> Enable -> add + enable an instance) **only when every running task already runs the new image**
+(`describe-services` shows a single deployment and `describe-tasks` shows only the new revision). If a row exists and the file is missing (a task
+on an older image, or a rollback with the row still installed), the expected effect is a **defunct/«missing» plugin row and the web API down while
+the site stays up** (osTicket `class.plugin.php`), not a crashing task, and it repeats the 30-Oct «missing» incident: so uninstall the row first.
 
 **6. Update.** (i) Take the notes of step 9. (ii) Image N+1 carries the OLD and the NEW phar side by side (new file name; harmless, only
 rows load); dispatch. (iii) In admin uninstall the old row (ledger kept), install the new file, re-enter the instance settings. (iv) A LATER
