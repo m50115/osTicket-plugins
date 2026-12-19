@@ -20,6 +20,9 @@ final class Session {
     }
 
     static function login(Request $req) {
+        // The web client has no Bearer: it signs in through the native /scp/ login, so a web-declared client never gets a token.
+        if (Auth::isWebSessionRequest($req))
+            throw new ApiError('forbidden', 'The web client signs in through the staff panel', null, ['reason' => 'web_uses_session']);
         $username = trim((string) $req->input('username', ''));
         $password = (string) $req->input('password', '');
         if ($username === '') throw ApiError::validation('username is required', 'username');
@@ -49,9 +52,10 @@ final class Session {
     static function verify(Request $req) {
         if ($req->sessionAuth) {
             global $ost;
+            $idle = (int) $req->staff->getMaxIdleTime();
             return Res::ok([
                 'valid'      => true,
-                'expires_at' => Time::iso(time() + (int) $req->staff->getMaxIdleTime()),
+                'expires_at' => $idle > 0 ? Time::iso((int) $req->staff->session->getLastUpdate($req->staff->token) + $idle) : null,
                 'staff'      => self::staffSummary($req->staff),
                 'csrf_token' => $ost->getCSRFToken(),
             ]);

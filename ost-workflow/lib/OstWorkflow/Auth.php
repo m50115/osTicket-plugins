@@ -39,27 +39,44 @@ final class Auth {
 
     /**
      * Web mode (/workflow/ in the same osTicket): the agent is the one already signed in to the native staff panel.
-     * StaffSession::isValid() is the same gate scp/staff.inc.php applies (second factor pending, idle timeout, IP
-     * binding), and the agent must still be active. Writes need the native CSRF token (X-CSRFToken); a CSRF failure
-     * is a 403 `csrf_invalid` (never a 401, so the client does not send the agent back to the login). No token exists
-     * in this mode: $req->tokenId stays null, and logging out is the native logout (shared with /scp/).
-     * @throws ApiError unauthorized (401) | csrf_invalid (403)
+     * Same gates as scp/staff.inc.php: StaffSession::isValid() (second factor pending, idle timeout, IP binding), an
+     * active agent, helpdesk online (non-admins), no forced password change and no pending 2FA setup — the last
+     * three answer 403 `forbidden` with details.reason (never 401: the client must not loop through the login).
+     * Writes need the native CSRF token (X-CSRFToken); failure is 403 `csrf_invalid`. No token exists in this mode:
+     * $req->tokenId stays null; logging out is the native logout, shared with /scp/.
+     *
+     * Keep-alive: refreshSession() must NOT be used here. Under /api/ (API_SESSION) a regenerated session id is a new
+     * record that osTicketSession::pre_save refuses to store, so the agent would lose the /scp/ session too. The
+     * session id is never regenerated here; only the idle token and the cookie lifetime are renewed (at most once a
+     * minute, and never by the /auth/verify heartbeat).
+     * @throws ApiError unauthorized (401) | forbidden (403) | csrf_invalid (403)
      */
     static function authenticateSession(Request $req) {
         global $ost;
         require_once(INCLUDE_DIR . 'class.staff.php');
         require_once(INCLUDE_DIR . 'class.auth.php');
+        if (isset($_SESSION['TTD']) && $_SESSION['TTD'] < time())
+            throw new ApiError('unauthorized', 'No valid staff session');   // a retired (regenerated) session id
         $staff = \StaffAuthenticationBackend::getUser();
         if (!$staff || !$staff->getId() || !$staff->isActive() || !$staff->isValid())
             throw new ApiError('unauthorized', 'No valid staff session');
+        if (!$staff->isAdmin() && $ost && (!$ost->isSystemOnline() || $ost->isUpgradePending()))
+            throw new ApiError('forbidden', 'The helpdesk is offline', null, ['reason' => 'helpdesk_offline']);
+        if ($req->path !== '/auth/logout') {
+            if ($staff->forcePasswdChange())
+                throw new ApiError('forbidden', 'A password change is required in the staff panel', null, ['reason' => 'password_change_required']);
+            if ($staff->force2faConfig())
+                throw new ApiError('forbidden', 'Two-factor configuration is required in the staff panel', null, ['reason' => 'two_factor_setup_required']);
+        }
         if ($req->isWrite()) {
             $token = (string) ($_SERVER['HTTP_X_CSRFTOKEN'] ?? '');
             if ($token === '' || !$ost || !$ost->validateCSRFToken($token))
                 throw new ApiError('csrf_invalid', 'Missing or invalid CSRF token');
         }
-        // Keep-alive like staff.inc.php, except for the heartbeat: /auth/verify must not extend the session.
-        if ($req->path !== '/auth/verify')
-            $staff->refreshSession();
+        if ($req->path !== '/auth/verify' && $staff->session->getLastUpdate($staff->token) + 60 < time()) {
+            $staff->token = $staff->getSessionToken();
+            \osTicketSession::renewCookie(time(), $staff->getMaxIdleTime());
+        }
         $req->staff = $staff;
         $req->tokenId = null;
         $req->sessionAuth = true;

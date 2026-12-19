@@ -46,9 +46,10 @@ echo json_encode([
     'openapi' => '3.0.3',
     'info' => ['title' => 'ost-workflow', 'version' => $ver, 'description' => 'osTicket 1.17.2 plugin ost:workflow. Conventions: docs/wiki/Convenciones.md. Bodies: docs/endpoints/*.md.'],
     'servers' => [['url' => '/api/workflow/v1']],
-    'security' => [['bearer' => []]],
+    'security' => [['bearer' => []], ['webSession' => []]],
     'components' => [
-        'securitySchemes' => ['bearer' => ['type' => 'http', 'scheme' => 'bearer']],
+        'securitySchemes' => ['bearer' => ['type' => 'http', 'scheme' => 'bearer'],
+            'webSession' => ['type' => 'apiKey', 'in' => 'cookie', 'name' => 'OSTSESSID', 'description' => 'Web mode (plugin >= 0.3), only when no Authorization header is sent: native staff session cookie plus header X-Workflow-Client: web; writes also need X-CSRFToken (GET /auth/verify returns csrf_token). 401 = no valid session; 403 csrf_invalid / forbidden (details.reason) never mean log in again. POST /auth/logout ends the native session.']],
         'schemas' => ['Error' => ['type' => 'object', 'properties' => ['error' => ['type' => 'object', 'required' => ['code', 'message'],
             'properties' => ['code' => ['type' => 'string', 'enum' => $errors], 'message' => ['type' => 'string'], 'field' => ['type' => 'string'], 'details' => ['type' => 'object']]]]]],
     ],
