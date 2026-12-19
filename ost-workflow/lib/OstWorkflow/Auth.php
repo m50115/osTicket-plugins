@@ -62,7 +62,8 @@ final class Auth {
             throw new ApiError('unauthorized', 'No valid staff session');
         if (!$staff->isAdmin() && $ost && (!$ost->isSystemOnline() || $ost->isUpgradePending()))
             throw new ApiError('forbidden', 'The helpdesk is offline', null, ['reason' => 'helpdesk_offline']);
-        if ($req->path !== '/auth/logout') {
+        // verify (csrf_token) and logout stay reachable so the client can show the reason and close the session.
+        if ($req->path !== '/auth/logout' && $req->path !== '/auth/verify') {
             if ($staff->forcePasswdChange())
                 throw new ApiError('forbidden', 'A password change is required in the staff panel', null, ['reason' => 'password_change_required']);
             if ($staff->force2faConfig())
@@ -73,7 +74,10 @@ final class Auth {
             if ($token === '' || !$ost || !$ost->validateCSRFToken($token))
                 throw new ApiError('csrf_invalid', 'Missing or invalid CSRF token');
         }
-        if ($req->path !== '/auth/verify' && $staff->session->getLastUpdate($staff->token) + 60 < time()) {
+        // No keep-alive for the heartbeat, for logout, or while the id is being retired (TTD set: /scp/ regenerated it;
+        // the API must neither re-issue the cookie with the old id nor extend that id).
+        if ($req->path !== '/auth/verify' && $req->path !== '/auth/logout' && !isset($_SESSION['TTD'])
+                && $staff->session->getLastUpdate($staff->token) + 60 < time()) {
             $staff->token = $staff->getSessionToken();
             \osTicketSession::renewCookie(time(), $staff->getMaxIdleTime());
         }
