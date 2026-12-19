@@ -17,6 +17,9 @@ stage
 **/include
 # ost-workflow keeps its own source under lib/ (PSR-0), not hydrated deps
 !/ost-workflow/lib/
+# ost-workflow-web: same (generated + overlay sources live under lib/)
+!/ost-workflow-web/lib/
+!/ost-workflow-web/tools/overlay/lib/
 
 # Ignore installed dependencies and composer if placed here
 lib/*

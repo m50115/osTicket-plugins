@@ -9,6 +9,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 V1 = os.environ.get('V1', '60ad13e')
 V1FULL = subprocess.check_output(['git', '-C', REPO, 'rev-parse', V1 + '^{commit}']).decode().strip()
 SRC = 'ost-workflow/lib/OstWorkflow/'
+WEB_VERSION = re.search(r"'version'\s*=>\s*'([^']+)'", (HERE / 'overlay' / 'plugin.php').read_text()).group(1)   # single source of the plugin version
 
 LIB = ['ApiError', 'Attachments', 'Build', 'Contacts', 'Directory', 'Documents', 'Emitter', 'Idempotency', 'Pipeline',
        'Policy', 'Request', 'Res', 'Router', 'Runtime', 'Store', 'Stream', 'Threading', 'Throttle', 'Ticketing', 'Time']
@@ -35,20 +36,34 @@ PATCH = {
     'Ticketing.php': CURSOR,
     'Contacts.php': CURSOR,
     'Threading.php': CLIENTIP,
-    'Handlers/Threads.php': CLIENTIP + [('use OstWorkflowWeb\\RateLimit;', 'use OstWorkflowWeb\\ClientIp;', 1)],
+    'Handlers/Threads.php': CLIENTIP + [('use OstWorkflowWeb\\RateLimit;', 'use OstWorkflowWeb\\ClientIp;', 1),
+                                       ('is the outward effect a stolen token could', 'is the outward effect a hijacked session could', 1)],
     'Handlers/Tasks.php': CURSOR + CLIENTIP + [('use OstWorkflowWeb\\RateLimit;', 'use OstWorkflowWeb\\ClientIp;', 1),
                                               ('use OstWorkflowWeb\\Token;', 'use OstWorkflowWeb\\Cursor;', 1)],
     'Handlers/Sync.php': CURSOR + [('use OstWorkflowWeb\\Token;', 'use OstWorkflowWeb\\Cursor;', 1)],
-    'Store.php': [(" *        'tokgen'    per-agent token generation, counter = generation\n *        'ratelimit' idem_key = 'rl:<hash>', counter = failures, lease_until = lockout end\n",
+    'Build.php': [("const VERSION = '0.1';", "const VERSION = '@WEB_VERSION@';", 1)],
+    'Idempotency.php': [("return 'wf:' . substr($key, 0, 37);", "return 'wfw:' . substr($key, 0, 36);", 1),
+                        ("source_extra = 'wf:<key>'", "source_extra = 'wfw:<key>'", 1)],
+    'Handlers/Tickets.php': [("marker source_extra=wf:<key>", "marker source_extra=wfw:<key>", 1)],
+    'Handlers/Files.php': [("'Cache-Control'           => 'private, max-age=86400',", "'Cache-Control'           => 'no-store',", 1),
+                           (" * and Bearer-authenticated download with ACL and thumbnails.", " * and session-authenticated download with ACL and thumbnails (never cached by the browser: shared workstations).", 1)],
+    'Handlers/Me.php': [("so a stolen token could turn", "so a hijacked session could turn", 1)],
+    'Throttle.php': [("what a stolen token can do in bulk", "what a hijacked session can do in bulk", 1)],
+    'Directory.php': [("so a stolen token of a normal agent", "so a hijacked session of a normal agent", 1)],
+    'Request.php': [("    public $tokenId;\n", "", 1)],
+    'Store.php': [(" * token revocation and login throttling. Never the source of truth for\n", " * throttling. Never the source of truth for\n", 1),
+                  (" *        'revoked'   revoked token, idem_key = jti, expires = token exp\n", "", 1),
+                  (" *        'tokgen'    per-agent token generation, counter = generation\n *        'ratelimit' idem_key = 'rl:<hash>', counter = failures, lease_until = lockout end\n",
                    " *        (ost-workflow-web uses only 'idem', 'file', 'doc' and 'throttle'; the V1 token/login kinds do not exist here)\n", 1)],
 }
 
 def patch(rel, s):
     for old, new, n in PATCH.get(rel, []):
         c = s.count(old)
+        if n == 0 and c == 0: continue   # optional (comment-only) patch
         if c == 0 or (n is not None and c != n):
             sys.exit('PATCH MISMATCH %s: %r expected %s found %d' % (rel, old, n, c))
-        s = s.replace(old, new)
+        s = s.replace(old, new.replace('@WEB_VERSION@', WEB_VERSION))
     return s
 
 def emit(rel, text, generated=True):

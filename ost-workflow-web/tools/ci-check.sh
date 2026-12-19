@@ -42,7 +42,8 @@ out=$(grep -rnE 'OstWorkflow\\|ost:workflow[^-]|workflow_idempotency|OstWorkflow
 [ -z "$out" ] && ok "no reference to V1 (namespace, classes, table, route)" || bad "reference to V1 found" "$out"
 out=$(grep -rnE 'Bearer|signing_secret|Token::|RateLimit::|hash_hmac' "$SRC/lib" "$SRC/workflow-web.php" "$SRC/config.php" --include=*.php | grep -vE ':\s*(//|\*)' | head)
 [ -z "$out" ] && ok "no Bearer/Token/login machinery (session-only)" || bad "token machinery present" "$out"
-"$SRC/tools/gen-from-v1.sh" --check >/dev/null 2>&1 && ok "generator drift: regenerate == committed" || bad "generator drift (run tools/gen-from-v1.sh --check)"
+out=$("$SRC/tools/gen-from-v1.sh" --check 2>&1) && ok "generator: regenerate == working tree and every generated file is tracked by git (not ignored)" || bad "generator drift / untracked generated file" "$out"
+if [ "${CI_HEAD:-}" = "1" ]; then out=$("$SRC/tools/gen-from-v1.sh" --check-head 2>&1) && ok "generator: regenerate == committed HEAD, tree clean" || bad "generator vs HEAD" "$out"; fi
 
 n=$(grep -c "'id'" "$SRC/plugin.php"); id=$(grep "'id'" "$SRC/plugin.php" | sed "s/.*=> *'\(.*\)'.*/\1/")
 [ "$n" = "1" ] && [ "$id" = "ost:workflow-web" ] && ok "one manifest, id ost:workflow-web (PP-01)" || bad "manifest id is '$id' ($n entries)"
