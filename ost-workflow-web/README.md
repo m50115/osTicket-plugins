@@ -1,5 +1,9 @@
 # ost-workflow-web
 
+> **Runbook validity.** The copy of this README packed inside `ost-workflow-web-v1.0-57a85629bc3c.phar` (built from code commit 57a8562) is
+> **superseded**: the PHAR is intentionally not rebuilt for documentation. The current install/update/rollback/retire procedure is the one in
+> this file at the docs commits after 57a8562 (`581bd8e` and later) in branch `feat/ost-workflow-web`.
+
 Session-authenticated JSON API for the BestCare Workflow **web** client (`/workflow/` inside osTicket).
 Independent from `ost-workflow` (V1): its own manifest id (`ost:workflow-web`), namespace (`OstWorkflowWeb\`), classes,
 PHAR (`ost-workflow-web-v<version>-<sha12>.phar`), route (`/workflow-web/v1`) and plumbing table (`<prefix>workflow_web_ledger`).
@@ -29,34 +33,74 @@ Two environments, two procedures. Probed in sandbox :8492 (PHP 8.0.30, OPcache, 
 **written from the repo (`.github/workflows/deploy.yml`, `docker/*`), NOT rehearsed on ECS**.
 
 ### A. Production = immutable image on ECS (the real target)
-Production does not copy files onto a server: `.github/workflows/deploy.yml` (manual dispatch) runs `php manage.php deploy --setup` on a
-fresh checkout, so **only files versioned in git reach the image**, builds `docker/build.dockerfile` on the moving base tag
-`dicomserver-php:debian-latest`, pushes `ostickets:master-<run_id>` and force-deploys the ECS service. There is no cron and no shell in
-the loop (supervisord runs only php-fpm and nginx). nginx is the ost-API conf (`^/api/(?:tickets|tasks|mobile|workflow)`); `api/wfweb.php`
-matches neither that nor the `main` conf, so no nginx change is needed.
-1. **The PHAR must be versioned** in `include/plugins/` of the branch that is deployed. Branch `feat/workflow-web` (base ost-API
-   `35d46bb`) has the shim `api/wfweb.php` and the `workflow/` bundle but **not** the PHAR. Add it with its own commit on that branch
-   (`git add include/plugins/ost-workflow-web-v1.0-<sha12>.phar`; check the sha256 first); never touch `ost-workflow.phar` or
-   `mobile-api.phar`. `.gitignore` does not exclude plugin phars.
-2. **Before deploying record** the running image tag `master-<run_id>`, its ECR digest and the current ECS task-definition revision.
-   **Rollback = redeploy that previous image** (a new deployment of the recorded tag/digest).
-3. **Plugin row**: deploying the image only puts the file in `include/plugins/`; it is inert (osTicket loads only `ost_plugin` rows).
-   Create the row (Admin -> Plugins -> Add New -> Install -> Enable -> add + enable an instance) **only when every running task already
-   runs the new image** (check the service has no old-revision tasks); otherwise a task without the file fails on the row.
-4. **Update**: (i) take the notes in 7 below; (ii) image N+1 carries the OLD and the NEW phar side by side (new file name; harmless, only
-   rows load); deploy; (iii) in admin uninstall the old row (ledger kept), install the new file, re-enter the instance settings;
-   (iv) a LATER image N+2 removes the old phar. Never remove the old file in the same image that still has its row (a missing file with an
-   active row is the 30-Oct "missing" incident). Never overwrite the same file name (OPcache can keep serving the old build).
-5. **Emergency, PP-01** (two active rows with the same manifest id = site-wide fatal `Cannot declare class OstWorkflowWebConfig`): in ECS
-   there is no practical `kill -USR2`. Recovery is the SQL delete of the duplicate row (`ost_plugin_instance`, `ost_config` namespace
-   `plugin.<id>.%`, `ost_plugin`); sandbox result (t41): after the duplicate row was deleted by SQL **with no php-fpm reload**, the very next requests were all 200 and stayed
-   so (the fatal happens per request while the row exists; nothing stays poisoned). Needs direct DB access because /scp is down while the
-   fault lasts. Fallback if a task still misbehaves: "force new deployment" of the same image.
-6. **Ledger housekeeping**: there is no cron, so the `cron` signal never fires; purge is opportunistic (each idempotent write has a ~1 %
-   chance, `Pipeline.php`, to delete up to 500 expired rows). Do not rely on cron for purge in production.
-7. **Before uninstalling or updating**: write down the instance configuration (default department/topic, `installed_equipment_list_id`,
-   `modules`, `trusted_proxies` = the ALB addresses, limits) and take a full `mysqldump` of the ledger table (command in "Retire the data")
-   **on every update**, not only when retiring data.
+Production does not copy files onto a server: `.github/workflows/deploy.yml` (`workflow_dispatch`, manual) runs `php manage.php deploy --setup`
+on a fresh checkout, so **only files versioned in git reach the image**, builds `docker/build.dockerfile` on the moving base tag
+`dicomserver-php:debian-latest`, pushes `ostickets:master-<run_id>` to ECR and deploys it to ECS (cluster `dicomserver`, target `ostickets`). It
+**always builds a NEW image**: there is no «deploy the old image» button in the workflow. There is no cron and no shell in the loop
+(supervisord runs only php-fpm and nginx). nginx is the ost-API conf (`^/api/(?:tickets|tasks|mobile|workflow)`); `api/wfweb.php`
+matches neither that nor the `main` conf, so no nginx change is needed. Commands below use the names from `deploy.yml`; **confirm the real
+service/task-definition names once with `aws ecs describe-services`** (not rehearsed on ECS).
+
+**1. Which branch is dispatched.** `workflow_dispatch` builds the ref you choose (`gh workflow run deploy.yml --ref <branch>`). Production
+follows `ost-API`. Two options: (a) integrate the three web commits (shim, bundle, PHAR) onto a branch cut from the CURRENT `origin/ost-API`
+and dispatch that; or (b) dispatch `feat/workflow-web` (cut from ost-API `35d46bb3`) directly. Either way, **at deploy time run a fresh
+`git fetch origin` and verify the branch contains the current `origin/ost-API` head**: `git merge-base --is-ancestor origin/ost-API <branch>`
+must succeed; if not, merge/rebase first, otherwise the deploy silently rolls production BACK to older code.
+
+**2. The PHAR must be versioned.** `feat/workflow-web` has the shim `api/wfweb.php` and the `workflow/` bundle but **not** the PHAR. Add it
+with its own commit on the branch to dispatch (`git add include/plugins/ost-workflow-web-v1.0-<sha12>.phar`; verify the sha256 first); never
+touch `ost-workflow.phar` or `mobile-api.phar`. `.gitignore` does not exclude plugin phars.
+
+**3. Record the current production state BEFORE dispatching** (this is the rollback target):
+```
+aws ecs describe-services --cluster dicomserver --services ostickets \
+  --query 'services[0].{taskDef:taskDefinition,deployments:deployments[].{status:status,taskDef:taskDefinition,running:runningCount}}'
+aws ecs describe-task-definition --task-definition <taskDef from above> \
+  --query 'taskDefinition.{rev:revision,image:containerDefinitions[0].image}'          # image = ...ostickets:master-<run_id>
+aws ecr describe-images --repository-name ostickets --image-ids imageTag=master-<run_id> \
+  --query 'imageDetails[0].imageDigest'
+```
+Write down: `master-<run_id>`, the digest and the task-definition revision. Check the ECR lifecycle policy will not expire that tag.
+
+**4. Rollback mechanism (the workflow cannot redeploy an old image).** Roll back at ECS level, to the recorded revision:
+```
+aws ecs update-service --cluster dicomserver --service ostickets --task-definition ostickets:<previous rev> --force-new-deployment
+aws ecs wait services-stable --cluster dicomserver --services ostickets
+aws ecs list-tasks --cluster dicomserver --service-name ostickets --query 'taskArns' --output text | xargs aws ecs describe-tasks --cluster dicomserver --tasks \
+  --query 'tasks[].taskDefinitionArn'                    # every task must show the target revision (none of the new one)
+```
+(or register a new revision that pins the recorded `@sha256:<digest>`). **Order matters:** if the plugin row is already installed,
+**uninstall the new row in admin FIRST, and only then roll the image back to one that does not contain the file**; otherwise the old image
+runs with an active row whose file is missing and the 30-Oct «missing» incident repeats.
+
+**5. Plugin row.** Deploying the image only puts the file in `include/plugins/` (inert: osTicket loads only `ost_plugin` rows). Create the
+row (Admin -> Plugins -> Add New -> Install -> Enable -> add + enable an instance) **only when every running task already runs the new
+image** (`describe-services` shows a single deployment and the `describe-tasks` check above shows only the new revision); otherwise a task
+without the file fails on the row.
+
+**6. Update.** (i) Take the notes of step 9. (ii) Image N+1 carries the OLD and the NEW phar side by side (new file name; harmless, only
+rows load); dispatch. (iii) In admin uninstall the old row (ledger kept), install the new file, re-enter the instance settings. (iv) A LATER
+image N+2 removes the old phar. Never remove the old file in an image that still has its row. Never overwrite the same file name.
+
+**7. Retire, in ECS terms (single definition).** (i) Uninstall the row in admin (ledger kept) and confirm nothing else uses the web client.
+(ii) Only AFTER that, one commit on the dispatched branch that removes the PHAR, the shim `api/wfweb.php` and the `workflow/` bundle (restore the
+previous bundle if there was one); dispatch it, so a NEW image goes out without them. The bundle is removed, not left inert. Never the reverse
+order (file gone while the row is active).
+
+**8. Emergency PP-01** (two active rows with the same manifest id = site-wide fatal `Cannot declare class OstWorkflowWebConfig`): in ECS
+there is no practical `kill -USR2`. Sandbox result (t41): after the duplicate row was deleted by SQL **with no php-fpm reload**, the very next
+requests were all 200 and stayed so (the fatal happens per request while the row exists; nothing stays poisoned). It needs direct DB access
+because /scp is down while the fault lasts. Fallback: «force new deployment» of the same task definition.
+
+**9. Notes and dump before uninstalling or updating** (every update, not only when retiring data): write down the instance configuration
+(default department/topic, `installed_equipment_list_id`, `modules`, `trusted_proxies` = the ALB addresses, limits) and take a full
+`mysqldump` of the ledger table (command in "Retire the data"). Run it from a host that has a network path to RDS (a bastion/jump host or
+another machine inside the VPC/security group that allows the DB port), with the DB credentials taken from the production `ost-config.php`
+(never printed); a laptop only if RDS is reachable from it. If ECS Exec is enabled on the service it can be used instead (verify; not assumed).
+Keep the dump outside the container (it is ephemeral).
+
+**10. Ledger housekeeping.** There is no cron, so the `cron` signal never fires; purge is opportunistic (each idempotent write has a ~1 % chance,
+`Pipeline.php`, to delete up to 500 expired rows). Do not rely on cron for purge in production.
 
 ### B. Sandbox / classic server (file copy; what :8492 does)
 1. **Install**: copy `ost-workflow-web-v<ver>-<sha>.phar` to `include/plugins/`, copy the shim `api/wfweb.php`, Admin -> Plugins -> Add
