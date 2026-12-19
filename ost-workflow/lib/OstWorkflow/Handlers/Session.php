@@ -68,8 +68,18 @@ final class Session {
      */
     static function logout(Request $req) {
         if ($req->sessionAuth) {
-            // Native logout, shared with /scp/. No bearer exists in this mode, so nothing is revoked.
+            // Same steps as scp/logout.php, so /scp/ and /workflow/ end together. No bearer exists in this mode,
+            // so nothing is revoked (mobile tokens of the agent are untouched).
+            $staffId = $req->staff->getId();
             $req->staff->logOut();
+            try {
+                \Lock::removeStaffLocks($staffId);
+            } catch (\Throwable $t) {
+                // as in scp/logout.php: a lock-table problem must not keep the session open
+            }
+            session_unset();
+            \osTicketSession::destroyCookie();
+            session_destroy();
             return Res::ok(['revoked' => 'session']);
         }
         if ($req->input('all') === true) {
