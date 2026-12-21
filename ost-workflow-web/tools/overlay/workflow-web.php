@@ -15,6 +15,7 @@ class OstWorkflowWebPlugin extends Plugin {
         $plugin = $this;
         $config = $this->getConfig();
         Signal::connect('cron', array('OstWorkflowWebPlugin', 'purgeExpired'));
+        self::registerStaffEntry();
         Signal::connect('api', function ($dispatcher) use ($plugin, $config) {
             $dispatcher->append(
                 url('^/workflow-web/v1(/.*)?$', function ($rest = null) use ($plugin, $config) {
@@ -22,6 +23,33 @@ class OstWorkflowWebPlugin extends Plugin {
                 })
             );
         });
+    }
+
+    /**
+     * 1.1: adds "Workflow" to the staff "Applications" tab of the SCP through the core's own Application registry
+     * (include/class.app.php); no core change. The href is derived from the installation root (ROOT_PATH), so a
+     * subfolder install works; the Workflow web client lives at <root>/workflow/. Never throws, never touches
+     * the portal, the API or cron: if the registry is unavailable it silently does nothing.
+     * $desc/$root are injectable only for the CI test.
+     */
+    static function registerStaffEntry($root = null, $desc = 'Workflow') {
+        try {
+            if (!class_exists('Application', false) && defined('INCLUDE_DIR') && is_file(INCLUDE_DIR . 'class.app.php'))
+                require_once(INCLUDE_DIR . 'class.app.php');
+            if (!class_exists('Application', false) || !method_exists('Application', 'registerStaffApp'))
+                return false;
+            if ($root === null)
+                $root = defined('ROOT_PATH') ? ROOT_PATH : '/';
+            $root = '/' . trim((string) $root, '/');
+            $href = ($root === '/' ? '' : $root) . '/workflow/';
+            // registerStaffApp is an instance method of the core (it appends to a private static list)
+            $app = new \Application();
+            $app->registerStaffApp($desc, $href);
+            return true;
+        } catch (\Throwable $t) {
+            error_log('[ost-workflow-web] staff menu entry skipped: ' . $t->getMessage());
+            return false;
+        }
     }
 
     static function purgeExpired() {

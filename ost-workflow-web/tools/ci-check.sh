@@ -49,7 +49,10 @@ n=$(grep -c "'id'" "$SRC/plugin.php"); id=$(grep "'id'" "$SRC/plugin.php" | sed 
 [ "$n" = "1" ] && [ "$id" = "ost:workflow-web" ] && ok "one manifest, id ost:workflow-web (PP-01)" || bad "manifest id is '$id' ($n entries)"
 
 lines=$(grep -cE '^\s*(require|include)(_once)?\b' "$SRC/workflow-web.php")
-[ "$lines" -le 2 ] && ok "main file is minimal ($lines requires; PP-13)" || bad "main file has $lines requires (max 2: class.plugin.php and config.php)"
+[ "$lines" -le 3 ] && ok "main file is minimal ($lines requires; PP-13)" || bad "main file has $lines requires (max 3: class.plugin.php, config.php and, 1.1, the core's class.app.php for the staff menu entry)"
+
+# 1.1: staff menu entry through the core's Application registry (simulated; no osTicket needed)
+out=$("$PHP80" "$SRC/tools/test-staff-entry.php" "$SRC" 2>&1 && "$PHP80" "$SRC/tools/test-staff-entry.php" "$SRC" 1 2>&1) && ok "staff menu entry: registers 'Workflow' with a root-relative href; never throws (1.1)" || bad "staff menu entry test" "$out"
 
 if [ -n "${1:-}" ]; then
   PH="$(mktemp)"; echo "phar: $1"

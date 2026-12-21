@@ -9,7 +9,7 @@ namespace OstWorkflowWeb;
  * reliable (osTicket rewrites `version` on every load).
  */
 final class Build {
-    const VERSION = '1.0';
+    const VERSION = '1.1';
     const SHA = 'dev';
     const API_VERSIONS = ['v1'];
 }

@@ -24,7 +24,7 @@ V1 is not modified and is not required; both plugins coexist.
   `lib/` and `tools/overlay/lib/` explicitly (same as `ost-workflow`).
 * Build: `tools/build-phar.sh` builds from `git archive HEAD` (only what is committed), refuses a dirty tree (`ALLOW_DIRTY=1`
   builds from the working tree and stamps `<sha>-dirty`), stamps the commit into `Build::SHA` and writes
-  `dist/ost-workflow-web-v<version>-<sha12>.phar` (+ `.sha256`, `build.json`). The version is the manifest version (`1.0`).
+  `dist/ost-workflow-web-v<version>-<sha12>.phar` (+ `.sha256`, `build.json`). The version is the manifest version (`1.1`).
   `dist/` is never committed.
 
 ## Install / update / retire
@@ -132,3 +132,13 @@ Keep the dump outside the container (it is ephemeral).
   returns only what that agent already received; a permission revoked in between does not invalidate a stored answer for that key.
 * **Route enumeration**: an anonymous caller can tell existing routes (401) from unknown ones (404).
 * The login attempt limit is the native one of `/scp/` (the plugin has no login route).
+
+
+## Revision 1.1 — "Workflow" in the SCP menu (no core change)
+
+`bootstrap()` calls `OstWorkflowWebPlugin::registerStaffEntry()`, which registers one staff app through the core's own
+`Application::registerStaffApp()` (include/class.app.php, an instance method; the list is private static). The core then shows the
+native **Applications** tab (`apps.php`) with **Workflow** in its submenu, linking to `<ROOT_PATH>workflow/` (same tab, native staff
+session, no second login; subfolder installs resolve through `ROOT_PATH`). It never throws and does nothing if the registry is
+unavailable. Disabling the plugin removes the entry; other plugins' apps are untouched. No setting. Rollback: reinstall the 1.0 PHAR
+(byte-identical, kept in `dist`/evidence). Test: `tools/test-staff-entry.php` (run by `ci-check.sh`).
